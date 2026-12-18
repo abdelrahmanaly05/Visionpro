@@ -34,12 +34,27 @@ class AutoEnhancer:
     def enhance(cls, img):
 
         features, condition, description = ImageAnalyzer.analyze(img)
+        quality = ImageAnalyzer.assess_quality(features)
 
         enhanced = cls.STRATEGY_MAP[condition](img)
 
-        psnr_val = psnr(img, enhanced, data_range=255)
-        ssim_val = ssim(img, enhanced, data_range=255)
-
+        if np.array_equal(img, enhanced):
+            psnr_val = float("inf")
+        else:
+            psnr_val = psnr(img, enhanced, data_range=255)
+        if img.ndim == 3:
+         ssim_val = ssim(
+            img,
+            enhanced,
+            data_range=255,
+            channel_axis=-1
+            )
+        else:
+            ssim_val = ssim(
+            img,
+            enhanced,
+            data_range=255
+        )
         return {
             "original": img,
             "enhanced": enhanced,
@@ -50,4 +65,5 @@ class AutoEnhancer:
             "features": features,
             "psnr": psnr_val,
             "ssim": ssim_val,
+            "quality": quality
         }

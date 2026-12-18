@@ -1,49 +1,92 @@
-# ============================================================
-#  CELL 6 — Pipeline C: High-Boost + Adaptive Gamma + Morphology
-# ============================================================
-import numpy as np
-import cv2
-from skimage.util import img_as_float, img_as_ubyte
-from skimage.filters import unsharp_mask
 
-def adaptive_gamma(img, gamma_dark=0.6, gamma_bright=1.2):
-    img_f = img.astype(np.float64) / 255.0
-    # Local mean using Gaussian blur
-    local_mean = cv2.GaussianBlur(img_f, (31, 31), 0)
-    # Interpolate gamma based on local brightness
-    gamma_map = gamma_dark + (gamma_bright - gamma_dark) * local_mean
-    # Apply pixel-wise adaptive gamma
-    result = np.power(img_f, gamma_map)
-    return (np.clip(result, 0, 1) * 255).astype(np.uint8)
+import cv2
+import numpy as np
+
+from .xray_pipeline1 import _validate_image
+
+
+def adaptive_gamma(
+    img,
+    gamma_dark=0.6,
+    gamma_bright=1.2
+):
+    """
+    Apply spatially adaptive gamma correction.
+    """
+
+    _validate_image(img)
+
+    if not np.isfinite(gamma_dark) or gamma_dark <= 0:
+        raise ValueError("gamma_dark must be positive.")
+
+    if not np.isfinite(gamma_bright) or gamma_bright <= 0:
+        raise ValueError("gamma_bright must be positive.")
+
+    img_float = img.astype(np.float32) / 255.0
+
+    # Estimate local brightness.
+    local_mean = cv2.GaussianBlur(
+        img_float,
+        (31, 31),
+        0
+    )
+
+    # Calculate a gamma value for each pixel.
+    gamma_map = (
+        gamma_dark
+        + (gamma_bright - gamma_dark) * local_mean
+    )
+
+    corrected = np.power(img_float, gamma_map)
+
+    return np.clip(
+        corrected * 255, 0, 255
+    ).astype(np.uint8)
+
 
 def pipeline3(img, boost_factor=2.5):
-    img_f = img.astype(np.float64)
+    """
+    Pipeline C:
+    High-Boost Filtering + Adaptive Gamma + Top-Hat.
+    """
 
-    # Step 1: High-Boost Filtering
-    # Blurred version (low-pass)
-    blurred = cv2.GaussianBlur(img_f, (9, 9), 0)
-    # High-boost = A * original - blur  (A > 1 for high-boost)
-    high_boost = boost_factor * img_f - blurred
-    high_boost = np.clip(high_boost, 0, 255).astype(np.uint8)
+    _validate_image(img)
 
-    # Step 2: Adaptive Gamma
-    gamma_out = adaptive_gamma(high_boost)
+    if not np.isfinite(boost_factor) or boost_factor < 1:
+        raise ValueError("boost_factor must be at least 1.")
 
-    # Step 3: Morphological White Top-Hat
-    # Highlights bright structures smaller than the structuring element
-    se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
-    top_hat = cv2.morphologyEx(gamma_out, cv2.MORPH_TOPHAT, se)
-    # Add top-hat details back to the image
-    result = cv2.add(gamma_out, top_hat)
+    img_float = img.astype(np.float32)
+
+    # Step 1: High-boost filtering.
+    blurred = cv2.GaussianBlur(
+        img_float,
+        (9, 9),
+        0
+    )
+
+    high_boost = (
+        float(boost_factor) * img_float - blurred
+    )
+
+    high_boost = np.clip(
+        high_boost, 0, 255
+    ).astype(np.uint8)
+
+    # Step 2: Adaptive gamma correction.
+    gamma_result = adaptive_gamma(high_boost)
+
+    # Step 3: Morphological white top-hat.
+    kernel = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE,
+        (15, 15)
+    )
+
+    top_hat = cv2.morphologyEx(
+        gamma_result,
+        cv2.MORPH_TOPHAT,
+        kernel
+    )
+
+    result = cv2.add(gamma_result, top_hat)
+
     return result
-    """
-    Pipeline C: High-Boost Filtering → Adaptive Gamma → Morphological Top-Hat
-
-    Steps:
-      1. High-Boost Filtering   – amplified unsharp mask variant
-      2. Adaptive Gamma         – spatially varying brightness correction
-      3. Morphological Top-Hat  – reveals fine details & textures
-
-    Parameters:
-      boost_factor – amplification factor (A in high-boost = A*original - blur)
-    """
